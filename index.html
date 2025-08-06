@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NONCHALANT SUDOKU</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, sans-serif;
+      background: #f8f8f8;
+      margin: 0;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    h1 {
+      margin-bottom: 10px;
+    }
+
+    #auth, #menu, #game {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+      max-width: 400px;
+    }
+
+    .visible {
+      display: flex !important;
+    }
+
+    input[type="text"], input[type="password"] {
+      padding: 10px;
+      margin: 5px 0;
+      width: 100%;
+      font-size: 16px;
+    }
+
+    button {
+      padding: 10px 20px;
+      margin: 5px 0;
+      font-size: 16px;
+      border-radius: 5px;
+      border: 2px solid black;
+      background: white;
+      color: black;
+      cursor: pointer;
+      width: 100%;
+    }
+
+    button:hover {
+      background: black;
+      color: white;
+    }
+
+    .sudoku {
+      display: grid;
+      grid-template-columns: repeat(9, 40px);
+      gap: 0;
+      border: 3px solid black;
+      margin-top: 10px;
+    }
+
+    .cell {
+      width: 40px;
+      height: 40px;
+      font-size: 18px;
+      text-align: center;
+      border: 1px solid #ccc;
+    }
+
+    .prefilled {
+      background-color: #ddd;
+    }
+
+    .error {
+      background-color: #fdd;
+    }
+
+    .timer {
+      align-self: flex-end;
+      font-weight: bold;
+      margin-bottom: 10px;
+    }
+
+    #historyDisplay {
+      margin-top: 10px;
+      font-size: 14px;
+      color: #333;
+    }
+  </style>
+
+  <!-- Firebase SDKs -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+
+  <script>
+    const firebaseConfig = {
+      apiKey: "AIzaSyAbcOki_BH9dKpyiDySeKOi5U_8qBTbz1U",
+      authDomain: "nonchalantsudoku.firebaseapp.com",
+      projectId: "nonchalantsudoku",
+      storageBucket: "nonchalantsudoku.appspot.com",
+      messagingSenderId: "363331735513",
+      appId: "1:363331735513:web:dc82edfd7877fcabb453c8",
+      measurementId: "G-5YT3YV06S7"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+  </script>
+</head>
+<body>
+  <div id="auth" class="visible">
+    <h1>NONCHALANT SUDOKU</h1>
+    <input id="email" placeholder="E-Mail" />
+    <input id="password" type="password" placeholder="Passwort" />
+    <button onclick="register()">Registrieren</button>
+    <button onclick="login()">Einloggen</button>
+    <p id="authMessage"></p>
+  </div>
+
+  <div id="menu">
+    <h1>NONCHALANT SUDOKU</h1>
+    <p>🏆 Trophäen: <span id="trophies">0</span></p>
+    <button onclick="startGame()">🎮 Spielen</button>
+    <button onclick="showHistory()">📊 Historie anzeigen</button>
+    <div id="historyDisplay"></div>
+    <button onclick="logout()">Abmelden</button>
+  </div>
+
+  <div id="game">
+    <div class="timer" id="timer">⏱️ 00:00</div>
+    <h2>Sudoku</h2>
+    <div class="sudoku" id="sudoku-grid"></div>
+    <button onclick="submitSudoku()">✅ Abschicken</button>
+  </div>
+
+  <script>
+    const authDiv = document.getElementById("auth");
+    const menuDiv = document.getElementById("menu");
+    const gameDiv = document.getElementById("game");
+    const grid = document.getElementById("sudoku-grid");
+    const timerEl = document.getElementById("timer");
+    let currentUser = null;
+    let puzzle = [], solution = [], startTime, timerInterval;
+
+    function register() {
+      const email = document.getElementById("email").value;
+      const password = document.getElementById("password").value;
+      auth.createUserWithEmailAndPassword(email, password)
+        .then(() => authMessage.innerText = "✅ Registrierung erfolgreich.")
+        .catch(error => authMessage.innerText = "❌ " + error.message);
+    }
+
+    function login() {
+      const email = document.getElementById("email").value;
+      const password = document.getElementById("password").value;
+      auth.signInWithEmailAndPassword(email, password)
+        .then(userCredential => {
+          currentUser = userCredential.user;
+          authDiv.classList.remove("visible");
+          menuDiv.classList.add("visible");
+          loadUserData();
+        })
+        .catch(error => authMessage.innerText = "❌ " + error.message);
+    }
+
+    function logout() {
+      auth.signOut();
+      currentUser = null;
+      menuDiv.classList.remove("visible");
+      authDiv.classList.add("visible");
+    }
+
+    async function loadUserData() {
+      const doc = await db.collection("users").doc(currentUser.uid).get();
+      if (!doc.exists) {
+        await db.collection("users").doc(currentUser.uid).set({ trophies: 0, gamesPlayed: 0, totalErrors: 0 });
+      }
+      updateTrophies();
+    }
+
+    async function updateTrophies() {
+      const doc = await db.collection("users").doc(currentUser.uid).get();
+      document.getElementById("trophies").innerText = doc.data().trophies;
+    }
+
+    async function showHistory() {
+      const doc = await db.collection("users").doc(currentUser.uid).get();
+      const data = doc.data();
+      document.getElementById("historyDisplay").innerText = `📘 Gespielt: ${data.gamesPlayed} | ❌ Fehler: ${data.totalErrors}`;
+    }
+
+    function formatTime(s) {
+      const m = String(Math.floor(s / 60)).padStart(2, "0");
+      const sec = String(s % 60).padStart(2, "0");
+      return `${m}:${sec}`;
+    }
+
+    function updateTimer() {
+      const seconds = Math.floor((Date.now() - startTime) / 1000);
+      timerEl.textContent = `⏱️ ${formatTime(seconds)}`;
+    }
+
+    function startGame() {
+      menuDiv.classList.remove("visible");
+      gameDiv.classList.add("visible");
+      generateSudoku();
+      renderSudoku();
+      startTime = Date.now();
+      clearInterval(timerInterval);
+      timerInterval = setInterval(updateTimer, 1000);
+    }
+
+    function getAllowedInputs(trophies) {
+      if (trophies >= 10000) return 8;
+      if (trophies >= 6000) return 7;
+      if (trophies >= 3000) return 6;
+      if (trophies >= 1000) return 5;
+      return 4;
+    }
+
+    function generateSudoku() {
+      const solved = [
+        [5,3,4,6,7,8,9,1,2], [6,7,2,1,9,5,3,4,8], [1,9,8,3,4,2,5,6,7],
+        [8,5,9,7,6,1,4,2,3], [4,2,6,8,5,3,7,9,1], [7,1,3,9,2,4,8,5,6],
+        [9,6,1,5,3,7,2,8,4], [2,8,7,4,1,9,6,3,5], [3,4,5,2,8,6,1,7,9]
+      ];
+      puzzle = JSON.parse(JSON.stringify(solved));
+      solution = solved;
+
+      db.collection("users").doc(currentUser.uid).get().then(doc => {
+        const allowed = getAllowedInputs(doc.data().trophies);
+        const positions = [];
+        for (let r = 0; r < 9; r++) {
+          for (let c = 0; c < 9; c++) {
+            positions.push({ r, c });
+          }
+        }
+        positions.sort(() => Math.random() - 0.5);
+        for (let i = 0; i < positions.length; i++) {
+          if (i < allowed) {
+            const { r, c } = positions[i];
+            puzzle[r][c] = null;
+          }
+        }
+        renderSudoku();
+      });
+    }
+
+    function renderSudoku() {
+      grid.innerHTML = "";
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          const val = puzzle[r][c];
+          const input = document.createElement("input");
+          input.type = "text";
+          input.maxLength = 1;
+          input.classList.add("cell");
+          if ((r + 1) % 3 === 0 && r !== 8) input.style.borderBottom = "2px solid black";
+          if ((c + 1) % 3 === 0 && c !== 8) input.style.borderRight = "2px solid black";
+          if (val !== null) {
+            input.value = val;
+            input.disabled = true;
+            input.classList.add("prefilled");
+          } else {
+            input.dataset.row = r;
+            input.dataset.col = c;
+          }
+          grid.appendChild(input);
+        }
+      }
+    }
+
+    async function submitSudoku() {
+      const inputs = document.querySelectorAll(".cell:not(.prefilled)");
+      let errors = 0;
+      inputs.forEach(input => {
+        const r = parseInt(input.dataset.row);
+        const c = parseInt(input.dataset.col);
+        const val = parseInt(input.value);
+        if (val === solution[r][c]) {
+          input.classList.remove("error");
+        } else {
+          input.classList.add("error");
+          input.value = "";
+          errors++;
+        }
+      });
+
+      if (errors === 0) {
+        clearInterval(timerInterval);
+        const timeTaken = Math.floor((Date.now() - startTime) / 1000);
+        const earned = Math.max(100 - timeTaken, 10);
+        const userRef = db.collection("users").doc(currentUser.uid);
+        const userData = (await userRef.get()).data();
+        await userRef.update({
+          trophies: userData.trophies + earned,
+          gamesPlayed: userData.gamesPlayed + 1
+        });
+        alert(`✅ Richtig! Du hast ${earned} Trophäen verdient.`);
+        gameDiv.classList.remove("visible");
+        menuDiv.classList.add("visible");
+        updateTrophies();
+      } else {
+        alert(`❌ ${errors} Fehler – versuch es nochmal.`);
+        const userRef = db.collection("users").doc(currentUser.uid);
+        const userData = (await userRef.get()).data();
+        await userRef.update({
+          totalErrors: userData.totalErrors + errors
+        });
+      }
+    }
+  </script>
+</body>
+</html>
